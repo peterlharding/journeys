@@ -11,12 +11,15 @@ import Foundation
 extension SyncEngine {
     /// The oldest pending records: journeys first, then waypoints whose journey the server has or
     /// is about to receive in this batch, so none is rejected just for arriving before its journey.
+    /// A trip still awaiting the user's answer is left out, and so are its waypoints.
     func makeBatch() async -> SyncBatch {
         let context = store.container.newBackgroundContext()
         return await context.perform {
             let pending = NSPredicate(format: "syncStateValue == %d", SyncState.pending.rawValue)
 
-            let journeyRequest = Journey.fetchRequest(matching: pending)
+            let journeyRequest = Journey.fetchRequest(matching: NSCompoundPredicate(andPredicateWithSubpredicates: [
+                pending, NSPredicate(format: "awaitingAnswer == NO")
+            ]))
             journeyRequest.fetchLimit = SyncBatch.maxRecords
             let journeys = (try? context.fetch(journeyRequest)) ?? []
 

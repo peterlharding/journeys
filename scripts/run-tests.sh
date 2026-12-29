@@ -29,6 +29,7 @@ run_tests() {
   xcrun simctl uninstall "$SIM" "$BUNDLE_ID" 2>/dev/null || true
   # Uninstalling does not clear location permission for the bundle id, so reset it explicitly.
   xcrun simctl privacy "$SIM" reset location "$BUNDLE_ID" 2>/dev/null || true
+  xcrun simctl privacy "$SIM" reset location-always "$BUNDLE_ID" 2>/dev/null || true
   xcodebuild test-without-building \
     -project Journeys.xcodeproj -scheme Journeys \
     -destination "id=$SIM" -derivedDataPath "$DERIVED" \
@@ -78,6 +79,11 @@ run_tests -only-testing:JourneysUITests/JourneysScreenUITests || status=1
 # so they never write to the real API.
 run_tests -only-testing:JourneysUITests/JourneyUITests || status=1
 run_tests -only-testing:JourneysUITests/AboutUITests || status=1
+# These set the location themselves. Only iOS 26 and earlier simulators can cover the notification.
+# One at a time, because each needs a fresh install: it answers the permission prompts and switches detection on.
+for test in testSettingOffInTheBackgroundStartsATrip testDiscardingFromTheNotification testDiscardingATrip; do
+  run_tests -only-testing:"JourneysUITests/TripUITests/$test" || status=1
+done
 
 boot_sim
 xcrun simctl location "$SIM" clear

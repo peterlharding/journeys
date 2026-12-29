@@ -31,11 +31,13 @@ struct ContentView: View {
     @EnvironmentObject private var locationManager: LocationManager
     @EnvironmentObject private var syncEngine: SyncEngine
     @EnvironmentObject private var auth: AuthService
+    @EnvironmentObject private var tripDetector: TripDetector
 
     @State private var isModalPresented: Bool = false
     @State private var isAboutPresented = false
     @State private var isSignInPresented = false
     @State private var isJourneysPresented = false
+    @State private var isConfirmingEnd = false
     @State private var showLocations: Bool = true // State variable to control showing the list
 
     var body: some View {
@@ -71,20 +73,48 @@ struct ContentView: View {
                     }
                     Text("Id: \(journey.id)")
                         .font(.subheadline)
+                    TripPromptView(journey: journey, locationManager: locationManager)
                 } else {
                     Text("No current journey")
+                    if tripDetector.isWaiting {
+                        Text("One starts when you set off")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("waitingForTrip")
+                    }
                 }
 
-                Button {
-                    isModalPresented = true // Show modal to create a new journey
-                } label: {
-                    Text("New Journey")
+                HStack {
+                    Button {
+                        isModalPresented = true // Show modal to create a new journey
+                    } label: {
+                        Text("New Journey")
+                            .padding()
+                            .background(Color.blue)
+                            .foregroundColor(.white)
+                            .cornerRadius(8)
+                    }
+                    .padding()
+
+                    if locationManager.currentJourney != nil {
+                        Button {
+                            isConfirmingEnd = true
+                        } label: {
+                            Text("End Journey")
+                                .padding()
+                                .background(Color.red)
+                                .foregroundColor(.white)
+                                .cornerRadius(8)
+                        }
                         .padding()
-                        .background(Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(8)
+                        .confirmationDialog("End this journey?", isPresented: $isConfirmingEnd,
+                                            titleVisibility: .visible) {
+                            Button("End", role: .destructive) { locationManager.endJourney() }
+                        } message: {
+                            Text("The tracker stops. The journey is kept, but cannot be continued.")
+                        }
+                    }
                 }
-                .padding()
 
                 RecordedLocationsView(journey: locationManager.currentJourney, part: .header,
                                       showLocations: showLocations)
@@ -136,7 +166,7 @@ struct ContentView: View {
             NewJourneyModal(locationManager: locationManager)
         }
         .sheet(isPresented: $isAboutPresented) {
-            AboutView(auth: auth)
+            AboutView(auth: auth, tripDetector: tripDetector)
         }
         .sheet(isPresented: $isSignInPresented) {
             SignInView(auth: auth)
@@ -235,12 +265,21 @@ struct RecordedLocationsView: View {
 #Preview {
     let store = Store.inMemory()
     let auth = AuthService(api: .shared, credentials: PreviewCredentials())
+    let locationManager = LocationManager(store: store)
     ContentView()
         .environment(\.managedObjectContext, store.viewContext)
-        .environmentObject(LocationManager(store: store))
+        .environmentObject(locationManager)
+        .environmentObject(TripDetector.preview(locationManager))
         .environmentObject(auth)
         .environmentObject(SyncEngine(store: store, api: .shared, uploader: PreviewUploader(),
                                       network: NetworkMonitor(), auth: auth))
+}
+
+extension TripDetector {
+    static func preview(_ locationManager: LocationManager) -> TripDetector {
+        TripDetector(locationManager: locationManager, departures: DepartureMonitor(), motion: MotionMonitor(),
+                     prompter: TripNotifier())
+    }
 }
 
 /// Previews never touch the Keychain.

@@ -29,6 +29,7 @@ private struct RootView: View {
     @StateObject private var syncEngine = AppServices.shared.syncEngine
     @StateObject private var auth = AppServices.shared.auth
     @StateObject private var locationManager = AppServices.shared.locationManager
+    @StateObject private var tripDetector = AppServices.shared.tripDetector
 
     var body: some View {
         ContentView()
@@ -36,9 +37,12 @@ private struct RootView: View {
             .environmentObject(locationManager)
             .environmentObject(syncEngine)
             .environmentObject(auth)
+            .environmentObject(tripDetector)
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
-                case .active: syncEngine.appBecameActive()
+                case .active:
+                    locationManager.endJourneyIfOvernight()
+                    syncEngine.appBecameActive()
                 case .background: AppServices.shared.scheduleRefreshIfNeeded()
                 default: break
                 }

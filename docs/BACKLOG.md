@@ -1,5 +1,15 @@
 # Backlog
 
+## Automatic trips: check on the phone
+
+Automatic trips are tested in the simulator with the app suspended, not terminated, and with a shortened stop.
+Still to check on a device:
+
+* How far from the stop a trip is noticed (iOS usually reports leaving a 100 m circle after 100 to 200 m or more), on foot and by car.
+* That iOS relaunches the app for a departure after terminating it, and that recording then runs in the background.
+* The notification permission prompt on iOS 27: the 27.2 and 27.3 simulators never show it, to any app.
+* Battery use over a day, and that the tracker stops overnight.
+
 ## Retire mongo-api
 
 The move off MongoDB is complete (2026-11-20).

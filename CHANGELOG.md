@@ -7,6 +7,19 @@ The version is `MARKETING_VERSION` in the Xcode project; the About sheet shows i
 
 ## [Unreleased]
 
+### Added
+
+- Start trips automatically (About sheet, off until switched on): setting off after a stop of ten minutes or more, with no current journey, starts one named like "20261228 - New Trip" with the tracker running, even if the app is closed.
+  A notification, and the main screen, offer Keep, Rename and Discard; an unanswered trip is kept.
+  It uploads once answered, or when it ends.
+  Needs location access set to Always.
+- End Journey, on the main screen.
+
+### Changed
+
+- A journey ends by itself at midnight if the phone has been still for 30 minutes, or once it has been after midnight, and the tracker stops with it.
+- With automatic trips on, the tracker resumes if iOS terminated the app during a journey.
+
 ## [1.6.0] - 2026-11-20
 
 ### Added

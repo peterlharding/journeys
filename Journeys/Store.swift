@@ -28,6 +28,9 @@ final class Journey: NSManagedObject, Identifiable {
     @NSManaged var syncStateValue: Int16
     @NSManaged var syncedAt: Date?
     @NSManaged var syncError: String?
+    /// A trip the app started by itself, until the user keeps, renames or discards it, or it ends.
+    /// It is not uploaded until then, so renaming or discarding it never involves the server.
+    @NSManaged var awaitingAnswer: Bool
     @NSManaged var waypoints: Set<Waypoint>
 
     var syncState: SyncState {
@@ -119,13 +122,14 @@ final class Store {
 
     @discardableResult
     func addJourney(id: UUID = UUID(), name: String, notes: String, createdAt: Date = .now,
-                    syncState: SyncState) -> Journey {
+                    syncState: SyncState, awaitingAnswer: Bool = false) -> Journey {
         let journey = Journey(context: viewContext)
         journey.id = id
         journey.name = name
         journey.notes = notes
         journey.createdAt = createdAt
         journey.syncState = syncState
+        journey.awaitingAnswer = awaitingAnswer
         if syncState == .synced { journey.syncedAt = .now }
         save()
         return journey
@@ -148,6 +152,12 @@ final class Store {
         return waypoint
     }
 
+    /// Deletes a journey and its waypoints from the phone.
+    func delete(_ journey: Journey) {
+        viewContext.delete(journey)
+        save()
+    }
+
     func save() {
         guard viewContext.hasChanges else { return }
         do {
@@ -165,6 +175,22 @@ final class Store {
         let request = Journey.fetchRequest(matching: NSPredicate(format: "id == %@", id as CVarArg))
         request.fetchLimit = 1
         return (try? viewContext.fetch(request))?.first
+    }
+
+    /// When the tracker last recorded a move in `journey`; nil if it never has.
+    func lastTrackedAt(in journey: Journey) -> Date? {
+        let request = NSFetchRequest<Waypoint>(entityName: "Waypoint")
+        request.predicate = NSPredicate(format: "journey == %@ AND sourceValue == %@", journey,
+                                        Waypoint.Source.tracker.rawValue)
+        request.sortDescriptors = [NSSortDescriptor(key: "recordedAt", ascending: false)]
+        request.fetchLimit = 1
+        return (try? viewContext.fetch(request))?.first?.recordedAt
+    }
+
+    /// Whether any journey already has this name.
+    func hasJourney(named name: String) -> Bool {
+        let request = Journey.fetchRequest(matching: NSPredicate(format: "name == %@", name))
+        return ((try? viewContext.count(for: request)) ?? 0) > 0
     }
 
     /// The waypoints of `journey`, or the waypoints with no journey when it is nil, oldest first.

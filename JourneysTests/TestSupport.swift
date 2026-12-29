@@ -33,7 +33,40 @@ func makeTestDefaults() -> UserDefaults {
 func makeManager(store: Store? = nil, syncEngine: SyncEngine? = nil, motion: FakeMotion? = nil,
                  defaults: UserDefaults? = nil) -> LocationManager {
     LocationManager(store: store ?? .inMemory(), syncEngine: syncEngine, motion: motion ?? FakeMotion(),
-                    defaults: defaults ?? makeTestDefaults())
+                    defaults: defaults ?? makeTestDefaults(), usesLiveUpdates: false)
+}
+
+/// iOS's departure monitoring, driven by the test.
+@MainActor
+final class FakeDepartures: DepartureMonitoring {
+    var isAuthorized = true
+    var currentLocation: CLLocation?
+    var onDeparture: (() -> Void)?
+    var onSignificantMove: ((CLLocation) -> Void)?
+    var onAuthorizationChange: (() -> Void)?
+    private(set) var isStarted = false
+    private(set) var watched: CLLocation?
+
+    func requestAuthorization() {}
+    func start() { isStarted = true }
+    func stop() {
+        isStarted = false
+        watched = nil
+    }
+    func watch(_ place: CLLocation, reportIfOutside: Bool) { watched = place }
+    func stopWatching() { watched = nil }
+}
+
+/// Records the trips asked about; the test answers through `onAnswer`.
+@MainActor
+final class FakePrompter: TripPrompting {
+    var onAnswer: ((TripAnswer, UUID) -> Void)?
+    private(set) var prompts: [(id: UUID, name: String)] = []
+    private(set) var withdrawn: [UUID] = []
+
+    func requestAuthorization() async {}
+    func prompt(journeyID: UUID, name: String) { prompts.append((journeyID, name)) }
+    func withdraw(journeyID: UUID) { withdrawn.append(journeyID) }
 }
 
 /// Motion sensors the test controls.

@@ -22,6 +22,7 @@ final class AppServices {
     let uploader: BackgroundUploader
     let syncEngine: SyncEngine
     let locationManager: LocationManager
+    let tripDetector: TripDetector
 
     private init() {
         auth = AuthService(api: .shared, credentials: Keychain())
@@ -32,7 +33,12 @@ final class AppServices {
         uploader = BackgroundUploader(baseURL: APIClient.shared.baseURL)
         syncEngine = SyncEngine(store: .shared, api: .shared, uploader: uploader, network: NetworkMonitor(),
                                 auth: auth)
-        locationManager = LocationManager(store: .shared, syncEngine: syncEngine)
+        let motion = MotionMonitor()
+        locationManager = LocationManager(store: .shared, syncEngine: syncEngine, motion: motion)
+        // UI tests cannot wait out the ten-minute stop.
+        let minimumStop = ProcessInfo.processInfo.environment["MINIMUM_STOP_SECONDS"].flatMap(TimeInterval.init)
+        tripDetector = TripDetector(locationManager: locationManager, departures: DepartureMonitor(), motion: motion,
+                                    prompter: TripNotifier(), minimumStop: minimumStop ?? TripRules.minimumStop)
         uploader.onEventsFinished = { [syncEngine] completion in
             syncEngine.backgroundEventsFinished(completion)
         }
@@ -82,6 +88,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated {
             // Creating the services reconnects to uploads handed to iOS before the app was suspended.
             AppServices.shared.registerBackgroundTasks()
+            // iOS may have launched the app because the phone set off; location sessions resume at once.
+            AppServices.shared.tripDetector.resume()
         }
         return true
     }

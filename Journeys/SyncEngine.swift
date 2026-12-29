@@ -322,9 +322,11 @@ final class SyncEngine: ObservableObject {
         }
         let pending = SyncState.pending.rawValue
         let rejectedState = SyncState.rejected.rawValue
-        pendingJourneys = count("Journey", "syncStateValue == %d", [pending])
+        // A trip awaiting the user's answer is held back, so it is not waiting to upload.
+        pendingJourneys = count("Journey", "syncStateValue == %d AND awaitingAnswer == NO", [pending])
         // Fixes taken with no journey are never uploaded, so they are not waiting for anything.
-        pendingWaypoints = count("Waypoint", "syncStateValue == %d AND journey != nil", [pending])
+        pendingWaypoints = count("Waypoint", "syncStateValue == %d AND journey != nil AND journey.awaitingAnswer == NO",
+                                 [pending])
         rejected = count("Journey", "syncStateValue == %d", [rejectedState])
             + count("Waypoint", "syncStateValue == %d", [rejectedState])
     }

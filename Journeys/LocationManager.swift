@@ -42,15 +42,25 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     let store: Store
     /// Told about every saved record, so it can upload them; nil in tests that only check recording.
-    private let syncEngine: SyncEngine?
+    let syncEngine: SyncEngine?
+    /// Tracking started or stopped, or the current journey changed (for the `TripDetector`).
+    var onActivityChange: (() -> Void)?
+    /// A trip was kept, renamed or discarded, or it ended (its id).
+    var onTripSettled: ((UUID) -> Void)?
     /// What the motion sensors say the user is doing, read while tracking.
     private let motion: MotionStateProviding
     private let defaults: UserDefaults
+    /// False in unit tests, which hand over fixes themselves.
+    private let usesLiveUpdates: Bool
 
     private var trackingTask: Task<Void, Never>?
     /// Keeps the app running in the background while tracking (shows the location indicator).
     private var backgroundSession: CLBackgroundActivitySession?
     private var lastTracked: CLLocation?
+    /// The newest fix seen while tracking, recorded or not: where the phone is.
+    private var lastSeen: CLLocation?
+    /// Where the last tracking or journey stopped, until the `TripDetector` takes it.
+    private var restingPlace: RestingPlace?
     /// Set when one fix has moved past the threshold; the next must too before a record is made,
     /// so a single wild fix (one jumped 160 m and straight back indoors) is not taken for movement.
     private var movementUnconfirmed = false
@@ -72,11 +82,12 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// A nil store or motion source means the app's own; tests pass an in-memory store, their own
     /// defaults and a motion source they control.
     init(store: Store? = nil, syncEngine: SyncEngine? = nil, motion: MotionStateProviding? = nil,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, usesLiveUpdates: Bool = true) {
         self.store = store ?? .shared
         self.syncEngine = syncEngine
         self.motion = motion ?? MotionMonitor()
         self.defaults = defaults
+        self.usesLiveUpdates = usesLiveUpdates
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
@@ -148,9 +159,13 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     func startTracking() {
         guard !isTracking else { return }
         isTracking = true
+        defaults.set(true, forKey: Self.wasTrackingKey)
         lastTracked = nil
+        lastSeen = nil
         movementUnconfirmed = false
         motion.start()
+        defer { onActivityChange?() }
+        guard usesLiveUpdates else { return }
         backgroundSession = CLBackgroundActivitySession()
         trackingTask = Task { [weak self] in
             do {
@@ -164,13 +179,50 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
 
+    /// Tracks on from a trip already under way: `first` is recorded, and the next record is due
+    /// a `trackingRecordInterval` after it.
+    func continueTracking(from first: CLLocation, latest: CLLocation) {
+        lastTracked = first
+        lastSeen = latest
+        record(first, source: .tracker)
+    }
+
+    /// Set while tracking, so tracking can carry on if iOS terminated the app meanwhile.
+    static let wasTrackingKey = "wasTracking"
+
+    func resumeTrackingIfInterrupted() {
+        if defaults.bool(forKey: Self.wasTrackingKey) { startTracking() }
+    }
+
+    func forgetInterruptedTracking() {
+        defaults.removeObject(forKey: Self.wasTrackingKey)
+    }
+
     func stopTracking() {
+        noteRestingPlace()
+        defaults.set(false, forKey: Self.wasTrackingKey)
         trackingTask?.cancel()
         trackingTask = nil
         backgroundSession?.invalidate()
         backgroundSession = nil
         motion.stop()
         isTracking = false
+        lastTracked = nil
+        lastSeen = nil
+        onActivityChange?()
+    }
+
+    /// Notes where the phone is and since when, from the tracker or else the journey's last waypoint.
+    /// Called again as a journey ends, once there is nothing left to go by, it keeps the first note.
+    func noteRestingPlace() {
+        let lastWaypoint = currentJourney.flatMap { store.waypoints(of: $0).last?.location }
+        guard let place = lastSeen ?? lastWaypoint else { return }
+        restingPlace = RestingPlace(place, since: (lastTracked ?? lastWaypoint ?? place).timestamp)
+    }
+
+    func takeRestingPlace() -> RestingPlace? {
+        defer { restingPlace = nil }
+        return restingPlace
     }
 
     private func handle(_ update: CLLocationUpdate) {
@@ -178,7 +230,8 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
             permissionDenied = true
             return
         }
-        guard let location = update.location, !update.stationary else { return }
+        endJourneyIfOvernight()
+        guard isTracking, let location = update.location, !update.stationary else { return }
         trackerReceived(location)
     }
 
@@ -187,6 +240,7 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// confirmed by the next fix, and never a stale cached fix. `now` is injectable for tests.
     func trackerReceived(_ location: CLLocation, now: Date = .now) {
         guard now.timeIntervalSince(location.timestamp) <= Self.maxTrackedFixAge else { return }
+        lastSeen = location
         if let lastTracked {
             guard location.timestamp.timeIntervalSince(lastTracked.timestamp) >= Self.trackingRecordInterval
             else { return }
@@ -243,6 +297,8 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// the sync engine uploads it later.
     func createJourney(name: String, notes: String) {
         let journey = store.addJourney(name: name, notes: notes, syncState: .pending)
+        // The new journey ends the one before.
+        if let currentJourney { settle(currentJourney) }
         setCurrentJourney(journey)
         syncEngine?.recordSaved()
     }
@@ -253,9 +309,10 @@ class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     /// Where versions before 1.2.0 kept the whole current journey, as JSON.
     static let legacyCurrentJourneyKey = "currentJourney"
 
-    private func setCurrentJourney(_ journey: Journey) {
+    func setCurrentJourney(_ journey: Journey?) {
         currentJourney = journey
-        defaults.set(journey.id.uuidString, forKey: Self.currentJourneyIDKey)
+        defaults.set(journey?.id.uuidString, forKey: Self.currentJourneyIDKey)
+        onActivityChange?()
     }
 
     private func loadCurrentJourney() {

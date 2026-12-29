@@ -10,6 +10,7 @@ import SwiftUI
 struct AboutView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var auth: AuthService
+    let tripDetector: TripDetector
 
     @State private var isSignInPresented = false
     @State private var isConfirmingSignOut = false
@@ -57,6 +58,8 @@ struct AboutView: View {
                     LabeledContent("API", value: apiHost)
                 }
 
+                TripDetectionSection(detector: tripDetector)
+
                 Section("Account") {
                     if let username = auth.username {
                         LabeledContent("Signed in as", value: username)
@@ -93,5 +96,6 @@ struct AboutView: View {
 }
 
 #Preview {
-    AboutView(auth: AuthService(api: .shared, credentials: PreviewCredentials()))
+    AboutView(auth: AuthService(api: .shared, credentials: PreviewCredentials()),
+              tripDetector: .preview(LocationManager(store: .inMemory())))
 }
